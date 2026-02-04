@@ -1,0 +1,90 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+      args:
+        BUILD_TYPE: debug
+    container_name: object-storage-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - RUST_LOG=info
+      - GATEWAY_PORT=8080
+      - NODE_ADDRESSES=http://node1:8081,http://node2:8081,http://node3:8081
+    depends_on:
+      - node1
+      - node2
+      - node3
+    networks:
+      - object-storage-network
+    restart: unless-stopped
+
+  node1:
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      args:
+        BUILD_TYPE: debug
+    container_name: object-storage-node1
+    ports:
+      - "8081:8081"
+    environment:
+      - RUST_LOG=info
+      - NODE_PORT=8081
+      - NODE_ID=node1
+      - DATA_DIR=/data
+    volumes:
+      - node1-data:/data
+    networks:
+      - object-storage-network
+    restart: unless-stopped
+
+  node2:
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      args:
+        BUILD_TYPE: debug
+    container_name: object-storage-node2
+    ports:
+      - "8082:8081"
+    environment:
+      - RUST_LOG=info
+      - NODE_PORT=8081
+      - NODE_ID=node2
+      - DATA_DIR=/data
+    volumes:
+      - node2-data:/data
+    networks:
+      - object-storage-network
+    restart: unless-stopped
+
+  node3:
+    build:
+      context: .
+      dockerfile: Dockerfile.node
+      args:
+        BUILD_TYPE: debug
+    container_name: object-storage-node3
+    ports:
+      - "8083:8081"
+    environment:
+      - RUST_LOG=info
+      - NODE_PORT=8081
+      - NODE_ID=node3
+      - DATA_DIR=/data
+    volumes:
+      - node3-data:/data
+    networks:
+      - object-storage-network
+    restart: unless-stopped
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
+
+networks:
+  object-storage-network:
+    driver: bridge

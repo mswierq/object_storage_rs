@@ -1,0 +1,40 @@
+# Build stage
+FROM rust:1.89-alpine as builder
+
+ARG BUILD_TYPE="release"
+
+RUN apk update \
+    && apk --no-cache --update add build-base \
+    && apk add --no-cache openssl-dev \
+    && apk add --no-cache openssl-libs-static
+
+WORKDIR /usr/src/app
+
+# Copy manifests
+COPY Cargo.toml Cargo.lock ./
+
+# Copy source code
+COPY src ./src
+
+# Build the node binary
+RUN if [ "$BUILD_TYPE" = "debug" ]; then cargo build --bin node; else cargo build --release --bin node; fi
+
+# Runtime stage
+FROM alpine:latest
+
+ARG BUILD_TYPE="release"
+
+# Create data directory
+RUN mkdir -p /data
+
+# Copy the binary from builder
+COPY --from=builder /usr/src/app/target/$BUILD_TYPE/node /app/node
+
+# Expose node port
+EXPOSE 8081
+
+ENV RUST_LOG=debug
+
+VOLUME ["/data"]
+
+CMD ["/app/node"]
