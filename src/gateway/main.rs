@@ -1,16 +1,15 @@
 use axum::{
-    extract::{Path, State, Multipart},
-    routing::{get, post},
-    Router, response::{IntoResponse, Response},
+    Router,
     body::Body,
+    extract::{Multipart, Path, State},
+    response::{IntoResponse, Response},
+    routing::{get, post},
 };
-use uuid::Uuid;
-use serde::Serialize;
+use log::{debug, error, info};
+use reqwest::Client;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use reqwest::Client;
-use log::{info, error, debug};
-use tokio_util::bytes;
+use uuid::Uuid;
 
 #[derive(Clone)]
 struct GatewayState {
@@ -19,10 +18,7 @@ struct GatewayState {
     rf: usize,
 }
 
-#[derive(Serialize)]
-struct UploadResp {
-    id: String,
-}
+use common::UploadResp;
 
 #[tokio::main]
 async fn main() {
@@ -49,24 +45,21 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
-async fn upload(
-    State(state): State<Arc<RwLock<GatewayState>>>,
-    mut m: Multipart,
-) -> Response {
+async fn upload(State(state): State<Arc<RwLock<GatewayState>>>, mut m: Multipart) -> Response {
     // we expect the file in a field named "file"
     let field = match m.next_field().await {
         Ok(Some(f)) => f,
         _ => {
             error!("missing file field");
             return (axum::http::StatusCode::BAD_REQUEST, "missing file field").into_response();
-        },
+        }
     };
     let data = match field.bytes().await {
         Ok(b) => b,
         Err(error) => {
             error!("failed to read bytes: {}", error);
-            return (axum::http::StatusCode::BAD_REQUEST, "failed to read bytes").into_response()
-        },
+            return (axum::http::StatusCode::BAD_REQUEST, "failed to read bytes").into_response();
+        }
     };
     let id = Uuid::new_v4().to_string();
 
@@ -95,11 +88,19 @@ async fn upload(
     let w_quorum = 2usize.min(selected_len); // configurable
     if successes >= w_quorum {
         info!("uploaded object {}", id);
-        let resp = UploadResp { id };
-        (axum::http::StatusCode::CREATED, serde_json::to_string(&resp).unwrap()).into_response()
+        let resp = UploadResp { id: id.clone() };
+        (
+            axum::http::StatusCode::CREATED,
+            serde_json::to_string(&resp).unwrap(),
+        )
+            .into_response()
     } else {
         error!("replication failed");
-        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "replication failed").into_response()
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "replication failed",
+        )
+            .into_response()
     }
 }
 
@@ -160,9 +161,9 @@ async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::{MockServer, Mock, ResponseTemplate, matchers::method};
-    use rstest::{fixture, rstest};
     use axum::extract::FromRequest;
+    use rstest::{fixture, rstest};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
     #[fixture]
     async fn mock_nodes(#[default(3)] n_nodes: usize) -> Vec<MockServer> {
@@ -173,22 +174,29 @@ mod tests {
         }
         nodes
     }
-    
+
     #[fixture]
-    async fn gateway_state(#[future] mock_nodes: Vec<MockServer>) -> (Arc<RwLock<GatewayState>>, Vec<MockServer>) {
+    async fn gateway_state(
+        #[future] mock_nodes: Vec<MockServer>,
+    ) -> (Arc<RwLock<GatewayState>>, Vec<MockServer>) {
         let mock_nodes = mock_nodes.await;
         let nodes: Vec<_> = mock_nodes.iter().map(|s| s.uri().to_string()).collect();
         let rf = nodes.len();
-        (Arc::new(RwLock::new(GatewayState {
-            nodes,
-            client: Client::new(),
-            rf: 3usize.min(rf),
-        })), mock_nodes)
+        (
+            Arc::new(RwLock::new(GatewayState {
+                nodes,
+                client: Client::new(),
+                rf: 3usize.min(rf),
+            })),
+            mock_nodes,
+        )
     }
 
     #[rstest]
     #[tokio::test]
-    async fn test_successful_upload(#[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>)) {
+    async fn test_successful_upload(
+        #[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>),
+    ) {
         let (state, nodes) = gateway_state.await;
 
         for s in &nodes {
@@ -210,7 +218,10 @@ mod tests {
         );
 
         let req = axum::http::Request::builder()
-            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
             .body(Body::from(body))
             .unwrap();
 
@@ -222,14 +233,19 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn test_successful_download(#[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>)) {
+    async fn test_successful_download(
+        #[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>),
+    ) {
         let (state, nodes) = gateway_state.await;
         let object_id = "test-id";
         let expected_content = "some data";
 
         // Mock at least one node returning the object
         Mock::given(method("GET"))
-            .and(wiremock::matchers::path(format!("/internal/objects/{}", object_id)))
+            .and(wiremock::matchers::path(format!(
+                "/internal/objects/{}",
+                object_id
+            )))
             .respond_with(ResponseTemplate::new(200).set_body_string(expected_content))
             .expect(1)
             .mount(&nodes[0])
@@ -246,13 +262,17 @@ mod tests {
         let response = download(Path(object_id.to_string()), State(state)).await;
         assert_eq!(response.status(), 200);
 
-        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
         assert_eq!(body_bytes, expected_content);
     }
 
     #[rstest]
     #[tokio::test]
-    async fn test_unsuccessful_upload(#[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>)) {
+    async fn test_unsuccessful_upload(
+        #[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>),
+    ) {
         let (state, nodes) = gateway_state.await;
 
         // Mock nodes to return 500, so quorum (2) is not met
@@ -274,7 +294,10 @@ mod tests {
         );
 
         let req = axum::http::Request::builder()
-            .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
             .body(Body::from(body))
             .unwrap();
 
@@ -286,7 +309,9 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn test_unsuccessful_download(#[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>)) {
+    async fn test_unsuccessful_download(
+        #[future] gateway_state: (Arc<RwLock<GatewayState>>, Vec<MockServer>),
+    ) {
         let (state, nodes) = gateway_state.await;
         let object_id = "non-existent-id";
 
